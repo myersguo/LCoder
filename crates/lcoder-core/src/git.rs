@@ -1191,6 +1191,59 @@ mod tests {
     }
 
     #[test]
+    fn reviews_multiple_registered_repositories_without_crossing_projects() {
+        let first = tempdir().expect("first repository");
+        let second = tempdir().expect("second repository");
+        let config = tempdir().expect("config");
+        for (directory, label) in [(&first, "first"), (&second, "second")] {
+            git(directory.path(), &["init", "--initial-branch=main"]);
+            git(directory.path(), &["config", "user.name", "LCoder Test"]);
+            git(
+                directory.path(),
+                &["config", "user.email", "lcoder@example.invalid"],
+            );
+            fs::write(
+                directory.path().join("same.txt"),
+                format!("{label} before\n"),
+            )
+            .expect("write baseline");
+            git(directory.path(), &["add", "same.txt"]);
+            git(directory.path(), &["commit", "-m", label]);
+            fs::write(
+                directory.path().join("same.txt"),
+                format!("{label} after\n"),
+            )
+            .expect("write change");
+        }
+        let registry = crate::WorkspaceRegistry::new(config.path().to_path_buf());
+        let a = registry.register(first.path()).expect("first workspace");
+        let b = registry.register(second.path()).expect("second workspace");
+        for (summary, label) in [(&a, "first"), (&b, "second"), (&a, "first")] {
+            registry.activate(&summary.id).expect("activate");
+            let workspace = registry.get(&summary.id).expect("registered workspace");
+            assert_eq!(
+                working_changes(&workspace, 0, 20).expect("changes").changes[0].path,
+                "same.txt"
+            );
+            assert!(matches!(
+                working_file(&workspace, "same.txt").expect("diff"),
+                FileComparison::Text { original, modified, .. }
+                    if original == format!("{label} before\n") && modified == format!("{label} after\n")
+            ));
+            assert_eq!(
+                git_history(&workspace, 0, 20).expect("history").commits[0].subject,
+                label
+            );
+            assert_eq!(branch_list(&workspace).expect("branches")[0].name, "main");
+            assert_eq!(
+                fs::read_to_string(workspace.root.join("same.txt"))
+                    .expect("unchanged working tree"),
+                format!("{label} after\n")
+            );
+        }
+    }
+
+    #[test]
     fn classifies_cross_scope_renames_without_exposing_outside_paths() {
         let inside = scoped_change(
             None,

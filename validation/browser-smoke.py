@@ -23,12 +23,18 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
     page.goto(SMOKE_URL)
     page.wait_for_load_state("networkidle")
     page.evaluate("localStorage.setItem('lcoder.theme.v2', 'light')")
     page.reload()
     page.wait_for_load_state("networkidle")
+    assert not page.locator(".right-panel").is_visible()
+    assert not page.get_by_role("separator", name="Resize terminal").count()
+    page.get_by_role("button", name="Expand AI terminal").click()
+    assert page.get_by_role("button", name="Toggle terminal").get_attribute("aria-expanded") == "true"
+    page.get_by_role("button", name="Collapse AI terminal").click()
+    assert not page.locator(".right-panel").is_visible()
 
     file_filter = page.get_by_role("searchbox", name="Filter files")
     file_filter.fill("syntax")
@@ -36,7 +42,7 @@ with sync_playwright() as playwright:
     filtered_file.wait_for()
     filtered_file.click()
     page.wait_for_selector(".monaco-editor")
-    assert page.locator(".tree-row.current-file", has_text="syntax.rs").is_visible()
+    page.locator(".file-filter-result.current-file", has_text="syntax.rs").wait_for(state="visible")
     page.get_by_role("button", name="Clear file filter").click()
 
     page.get_by_role("treeitem", name="src").click()
@@ -74,6 +80,11 @@ with sync_playwright() as playwright:
     page.get_by_text("RUNNING").wait_for()
     page.get_by_text("Review sent", exact=False).wait_for()
     page.get_by_text("Entire file", exact=True).wait_for()
+    page.get_by_role("button", name="Collapse AI terminal").click()
+    assert not page.locator(".right-panel").is_visible()
+    page.get_by_role("button", name="Toggle terminal").click()
+    assert page.get_by_text("RUNNING", exact=True).is_visible()
+    assert page.get_by_text("Review sent", exact=False).is_visible()
     navigator_width = page.locator(".left-panel").bounding_box()["width"]
     navigator_resizer = page.get_by_role("separator", name="Resize navigator")
     navigator_resizer_box = navigator_resizer.bounding_box()
@@ -118,6 +129,11 @@ with sync_playwright() as playwright:
     page.get_by_role("treeitem", name="lexer.rs").click()
     page.get_by_role("button", name="Clear file filter").click()
     page.wait_for_selector(".monaco-diff-editor")
+    page.locator(".diff-statistics").wait_for()
+    working_statistics = page.locator(".diff-statistics").inner_text()
+    page.get_by_role("button", name="Use inline diff").click()
+    assert page.locator(".diff-statistics").inner_text() == working_statistics
+    page.get_by_role("button", name="Use split diff").click()
     working_current = page.locator(".tree-row.current-file", has_text="lexer.rs")
     assert working_current.is_visible()
 
@@ -181,6 +197,46 @@ with sync_playwright() as playwright:
     page.locator(".right-panel.compact-open").wait_for()
     page.screenshot(path=str(COMPACT_OUTPUT), full_page=True)
     assert page.locator(".right-panel.compact-open").is_visible()
+    assert not errors, f"Browser errors: {errors}"
+
+    page.get_by_role("button", name="Stop", exact=True).click()
+    page.get_by_role("button", name="Collapse AI terminal").click()
+    page.set_viewport_size({"width": 1440, "height": 900})
+    review_filter.fill("lexer")
+    page.get_by_role("button", name="Add project", exact=True).click()
+    projects = page.get_by_role("navigation", name="Open projects")
+    assert projects.get_by_role("button", name="sample-tools", exact=True).is_visible()
+    assert page.get_by_role("tab").count() == 0
+    assert page.get_by_role("searchbox", name="Filter files").input_value() == ""
+    page.get_by_role("treeitem", name="lexer.rs").click()
+    page.locator(".diff-statistics").wait_for()
+    projects.get_by_role("button", name="atlas-parser", exact=True).click()
+    assert page.get_by_role("searchbox", name="Filter files").input_value() == "lexer"
+    assert page.get_by_role("button", name="History", exact=True).get_attribute("class") == "selected"
+    page.locator(".diff-statistics").wait_for()
+    assert page.get_by_text("parent → commit", exact=True).is_visible()
+    projects.get_by_role("button", name="sample-tools", exact=True).click()
+    assert page.get_by_role("tab", name="lexer.rs", exact=True).is_visible()
+    assert page.get_by_text("HEAD → working tree", exact=True).is_visible()
+    project_tab = projects.get_by_role("button", name="sample-tools", exact=True)
+    assert project_tab.evaluate("(element) => getComputedStyle(element).appearance") == "none"
+    assert project_tab.evaluate("(element) => getComputedStyle(element).borderTopWidth") == "0px"
+    assert project_tab.evaluate("(element) => getComputedStyle(element).borderRadius") == "6px"
+    document_tab = page.locator(".document-tab.active")
+    assert document_tab.evaluate("(element) => getComputedStyle(element).borderRadius") == "7px"
+    assert document_tab.evaluate("(element) => getComputedStyle(element).flexShrink") == "0"
+    page.get_by_role("button", name="Toggle theme").click()
+    page.wait_for_function(
+        "getComputedStyle(document.querySelector('.workspace-tabs button.active')).backgroundColor === 'rgb(41, 54, 75)'"
+    )
+    assert project_tab.get_attribute("aria-current") == "page"
+    assert page.get_by_role("tab", name="lexer.rs", exact=True).get_attribute("aria-selected") == "true"
+    page.screenshot(path="/tmp/lcoder-browser-tabs-dark.png", full_page=True)
+    page.get_by_role("button", name="Toggle theme").click()
+    page.wait_for_function(
+        "getComputedStyle(document.querySelector('.workspace-tabs button.active')).backgroundColor === 'rgb(231, 238, 249)'"
+    )
+    page.screenshot(path="/tmp/lcoder-browser-tabs.png", full_page=True)
     assert not errors, f"Browser errors: {errors}"
     browser.close()
 

@@ -7,6 +7,7 @@ import {
   Bot,
   ChevronDown,
   Circle,
+  PanelRightClose,
   Play,
   Settings2,
   ShieldCheck,
@@ -81,6 +82,7 @@ const DARK_TERMINAL_THEME = {
 
 interface TerminalPaneProps {
   aiCodeRequest: AiCodeRequest | null;
+  onCollapse: () => void;
   onRunningChange: (running: boolean) => void;
   onWorkspaceChange: (workspace: WorkspaceSummary) => void;
   theme: "dark" | "light";
@@ -89,6 +91,7 @@ interface TerminalPaneProps {
 
 export const TerminalPane = memo(function TerminalPane({
   aiCodeRequest,
+  onCollapse,
   onRunningChange,
   onWorkspaceChange,
   theme,
@@ -373,6 +376,15 @@ export const TerminalPane = memo(function TerminalPane({
           <Circle fill="currentColor" size={7} />
           {status}
         </div>
+        <button
+          aria-label="Collapse AI terminal"
+          className="icon-button"
+          onClick={onCollapse}
+          title="Collapse AI terminal"
+          type="button"
+        >
+          <PanelRightClose size={15} />
+        </button>
       </header>
 
       <div className="terminal-controls">

@@ -142,7 +142,6 @@ impl WorkspaceRegistry {
             .workspaces
             .lock()
             .map_err(|_| "Workspace registry is unavailable".to_owned())?;
-        workspaces.clear();
         workspaces.insert(workspace.id.clone(), workspace);
         drop(workspaces);
         persist_recent(&self.recent_path, &root)?;
@@ -171,6 +170,12 @@ impl WorkspaceRegistry {
             .get(id)
             .cloned()
             .ok_or_else(|| "Workspace is not registered".to_owned())
+    }
+
+    pub fn activate(&self, id: &str) -> Result<WorkspaceSummary, String> {
+        let workspace = self.get(id)?;
+        persist_recent(&self.recent_path, &workspace.root)?;
+        self.summary(&workspace)
     }
 
     pub fn set_trusted(&self, id: &str, trusted: bool) -> Result<WorkspaceSummary, String> {
@@ -725,5 +730,50 @@ mod tests {
                 path: None,
             });
         assert_eq!(watch_changes_since(&workspace, 3).expect("changes"), None);
+    }
+
+    #[test]
+    fn keeps_projects_registered_and_activates_only_known_ids() {
+        let first = tempdir().expect("first project");
+        let second = tempdir().expect("second project");
+        let config = tempdir().expect("config");
+        fs::write(first.path().join("same.txt"), "first\n").expect("first file");
+        fs::write(second.path().join("same.txt"), "second\n").expect("second file");
+        let registry = WorkspaceRegistry::new(config.path().to_path_buf());
+        let a = registry.register(first.path()).expect("register first");
+        registry.set_trusted(&a.id, true).expect("trust first");
+        let b = registry.register(second.path()).expect("register second");
+        assert_ne!(a.id, b.id);
+        assert!(registry.get(&a.id).is_ok());
+        assert!(!b.trusted);
+        assert!(matches!(
+            registry.read_file(&a.id, "same.txt").expect("first contents"),
+            FileView::Text { content, .. } if content == "first\n"
+        ));
+        assert!(matches!(
+            registry.read_file(&b.id, "same.txt").expect("second contents"),
+            FileView::Text { content, .. } if content == "second\n"
+        ));
+        let activated = registry.activate(&a.id).expect("activate first");
+        assert!(activated.trusted);
+        assert_eq!(
+            registry
+                .register_recent()
+                .expect("recent")
+                .expect("exists")
+                .id,
+            a.id
+        );
+        assert_eq!(
+            registry.register(first.path()).expect("deduplicate").id,
+            a.id
+        );
+        assert!(registry.activate("unknown-id").is_err());
+        assert!(registry.read_file(&a.id, "../same.txt").is_err());
+        assert!(
+            registry
+                .read_file(&b.id, first.path().to_str().expect("path"))
+                .is_err()
+        );
     }
 }

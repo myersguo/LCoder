@@ -6,6 +6,8 @@ Monaco Editor, xterm.js, and `portable-pty`.
 ## Features
 
 - Open a local directory with the native picker.
+- Add multiple projects and switch between them without losing each project's
+  open files, Review filters, selected commit, or branch comparison.
 - Browse a lazy-loaded, read-only file tree.
 - Filter workspace files recursively or narrow the current Review change list.
 - Keep the currently active file visibly highlighted in Browse, Working
@@ -14,6 +16,7 @@ Monaco Editor, xterm.js, and `portable-pty`.
 - Review the current `HEAD → working tree` change set.
 - Browse commit history and first-parent commit diffs.
 - Compare local branches with `base...head` semantics for feature-branch review.
+- Show green added-line and red deleted-line counts for the displayed diff.
 - Right-click a file or either side of a diff to explain or review selected
   code; with no selection, the action targets the exact entire file/version.
 - Run Shell, Codex, Claude Code, or TraeX in a real embedded PTY.
@@ -100,6 +103,11 @@ session stores.
 - Navigator and Terminal panes are continuously resizable and persist their
   latest widths. The complete AI Terminal surface and xterm palette follow
   LCoder's light/dark theme.
+- AI Terminal starts collapsed. Expand it from the right rail or toolbar,
+  and collapse it without stopping the running session. AI code actions expand it automatically.
+- Switching projects asks before stopping the active terminal; cancelling the
+  directory picker leaves the current project and session unchanged. Project
+  tabs are in-memory; reopening LCoder restores only the most recent project.
 - In History, the commit list and changed-file tree have a persisted,
   keyboard-accessible horizontal resize handle.
 - Source text, diffs, terminal bytes, and AI messages are not persisted by LCoder.

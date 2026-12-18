@@ -1,11 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Braces,
+  ChevronLeft,
   ChevronRight,
   Code2,
   FolderOpen,
   GitBranch,
   GitPullRequestArrow,
+  Plus,
   RefreshCw,
   ShieldCheck,
   ShieldQuestion,
@@ -14,6 +16,7 @@ import {
 } from "lucide-react";
 
 import {
+  activateWorkspace,
   chooseWorkspace,
   readRepository,
   restoreWorkspace,
@@ -23,6 +26,12 @@ import {
 import { resizePane } from "./layout";
 import { Navigator } from "./navigator";
 import { TerminalPane } from "./terminal-pane";
+import {
+  closeWorkspaceTab,
+  EMPTY_WORKSPACE_TABS,
+  openWorkspaceTab,
+  type WorkspaceTabs
+} from "./workspace-tabs";
 import type {
   AiCodeAction,
   AiCodeRequest,
@@ -38,10 +47,10 @@ const EditorPane = lazy(() =>
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
-  const [repository, setRepository] = useState<RepositorySummary | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [repositories, setRepositories] = useState<Record<string, RepositorySummary>>({});
   const [mode, setMode] = useState<"browse" | "review">("browse");
-  const [tabs, setTabs] = useState<DocumentTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [workspaceTabs, setWorkspaceTabs] = useState<Record<string, WorkspaceTabs>>({});
   const [revision, setRevision] = useState(0);
   const [changedPaths, setChangedPaths] = useState<string[] | null>([]);
   const [error, setError] = useState<string | null>(null);
@@ -55,11 +64,21 @@ export function App() {
     () => (window.localStorage.getItem("lcoder.theme.v2") as "dark" | "light") || "light"
   );
   const [terminalRunning, setTerminalRunning] = useState(false);
-  const [compactTerminalOpen, setCompactTerminalOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [aiCodeRequest, setAiCodeRequest] = useState<AiCodeRequest | null>(null);
   const revisionRef = useRef(0);
   const aiCodeRequestId = useRef(0);
   const workspaceSelectionGeneration = useRef(0);
+  const [selectingWorkspace, setSelectingWorkspace] = useState(false);
+  const { tabs, activeTabId } = workspaceTabs[workspace?.id ?? ""] ?? EMPTY_WORKSPACE_TABS;
+  const repository = repositories[workspace?.id ?? ""] ?? null;
+
+  const updateWorkspace = useCallback((selected: WorkspaceSummary) => {
+    setWorkspace((current) => current?.id === selected.id ? selected : current);
+    setWorkspaces((current) => current.some((item) => item.id === selected.id)
+      ? current.map((item) => item.id === selected.id ? selected : item)
+      : [...current, selected]);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -79,21 +98,23 @@ export function App() {
     void restoreWorkspace()
       .then((restored) => {
         if (generation === workspaceSelectionGeneration.current) {
-          setWorkspace(restored);
+          if (restored) {
+            setWorkspace(restored);
+            updateWorkspace(restored);
+          }
         }
       })
       .catch(() => undefined);
-  }, []);
+  }, [updateWorkspace]);
 
   useEffect(() => {
     if (!workspace) {
-      setRepository(null);
       return;
     }
     let cancelled = false;
     void readRepository(workspace.id)
       .then((summary) => {
-        if (!cancelled) setRepository(summary);
+        if (!cancelled) setRepositories((current) => ({ ...current, [workspace.id]: summary }));
       })
       .catch((reason: unknown) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
@@ -122,7 +143,8 @@ export function App() {
     };
   }, [workspace]);
 
-  const openWorkspace = async () => {
+  const selectWorkspace = async (workspaceId?: string) => {
+    if (selectingWorkspace || (workspaceId !== undefined && workspaceId === workspace?.id)) return;
     if (
       terminalRunning &&
       !window.confirm("Changing workspace will stop the active terminal. Continue?")
@@ -130,49 +152,52 @@ export function App() {
       return;
     }
     const generation = ++workspaceSelectionGeneration.current;
+    setSelectingWorkspace(true);
     try {
-      const selected = await chooseWorkspace();
+      const selected = workspaceId
+        ? await activateWorkspace(workspaceId)
+        : await chooseWorkspace();
       if (generation !== workspaceSelectionGeneration.current) return;
-      if (!selected) {
-        const recent = await restoreWorkspace();
-        if (generation === workspaceSelectionGeneration.current) {
-          setWorkspace(recent);
-        }
-        return;
-      }
+      if (!selected) return;
       setWorkspace(selected);
-      setTabs([]);
-      setActiveTabId(null);
+      updateWorkspace(selected);
       setAiCodeRequest(null);
       revisionRef.current = 0;
       setChangedPaths([]);
-      setRevision(0);
+      setRevision((current) => current + 1);
       setError(null);
-      setCompactTerminalOpen(false);
+      setTerminalOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (generation === workspaceSelectionGeneration.current) setSelectingWorkspace(false);
     }
   };
 
-  const openTab = useCallback((tab: DocumentTab) => {
-    setTabs((current) =>
-      current.some((candidate) => candidate.id === tab.id) ? current : [...current, tab]
-    );
-    setActiveTabId(tab.id);
+  const openTab = useCallback((workspaceId: string, tab: DocumentTab) => {
+    setWorkspaceTabs((current) => ({
+      ...current,
+      [workspaceId]: openWorkspaceTab(current[workspaceId] ?? EMPTY_WORKSPACE_TABS, tab)
+    }));
   }, []);
+
+  const activateTab = (id: string) => {
+    if (!workspace) return;
+    setWorkspaceTabs((current) => ({
+      ...current,
+      [workspace.id]: { ...(current[workspace.id] ?? EMPTY_WORKSPACE_TABS), activeTabId: id }
+    }));
+  };
 
   const closeTab = useCallback(
     (id: string) => {
-      setTabs((current) => {
-        const index = current.findIndex((tab) => tab.id === id);
-        const next = current.filter((tab) => tab.id !== id);
-        if (activeTabId === id) {
-          setActiveTabId(next[Math.min(index, next.length - 1)]?.id ?? null);
-        }
-        return next;
-      });
+      if (!workspace) return;
+      setWorkspaceTabs((current) => ({
+        ...current,
+        [workspace.id]: closeWorkspaceTab(current[workspace.id] ?? EMPTY_WORKSPACE_TABS, id)
+      }));
     },
-    [activeTabId]
+    [workspace]
   );
 
   const refresh = () => {
@@ -181,15 +206,13 @@ export function App() {
   };
 
   const requestAiAction = useCallback((action: AiCodeAction, selection: CodeSelection) => {
-    setCompactTerminalOpen(true);
+    setTerminalOpen(true);
     setAiCodeRequest({
       id: ++aiCodeRequestId.current,
       action,
       selection
     });
   }, []);
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
-
   return (
     <div className="app" style={{ "--left-width": `${leftWidth}px`, "--right-width": `${rightWidth}px` } as React.CSSProperties}>
       <header className="topbar">
@@ -203,7 +226,7 @@ export function App() {
           </div>
         </div>
 
-        <button className="workspace-switcher" onClick={() => void openWorkspace()} type="button">
+        <button className="workspace-switcher" disabled={selectingWorkspace} onClick={() => void selectWorkspace()} type="button">
           <FolderOpen size={15} />
           {workspace ? (
             <span>
@@ -250,7 +273,7 @@ export function App() {
                 return;
               }
               void setWorkspaceTrusted(workspace.id, !workspace.trusted)
-                .then(setWorkspace)
+                .then(updateWorkspace)
                 .catch((reason: unknown) =>
                   setError(reason instanceof Error ? reason.message : String(reason))
                 );
@@ -274,8 +297,10 @@ export function App() {
         </button>
         <button
           aria-label="Toggle terminal"
-          className="icon-button top-icon compact-terminal-toggle"
-          onClick={() => setCompactTerminalOpen((current) => !current)}
+          aria-controls="ai-terminal-panel"
+          aria-expanded={terminalOpen}
+          className={`icon-button top-icon terminal-toggle ${terminalOpen ? "selected" : ""}`}
+          onClick={() => setTerminalOpen((current) => !current)}
           title="Toggle terminal"
           type="button"
         >
@@ -291,25 +316,59 @@ export function App() {
       ) : null}
       {workspace?.warning ? <div className="workspace-warning">{workspace.warning}</div> : null}
 
+      {workspaces.length ? (
+        <nav className="workspace-tabs" aria-label="Open projects">
+          {workspaces.map((item) => (
+            <button
+              aria-current={item.id === workspace?.id ? "page" : undefined}
+              className={item.id === workspace?.id ? "active" : ""}
+              disabled={selectingWorkspace}
+              key={item.id}
+              onClick={() => void selectWorkspace(item.id)}
+              title={item.path}
+              type="button"
+            >
+              <FolderOpen size={13} />
+              <span>{item.name}</span>
+            </button>
+          ))}
+          <button
+            aria-label="Add project"
+            className="workspace-add"
+            disabled={selectingWorkspace}
+            onClick={() => void selectWorkspace()}
+            type="button"
+          >
+            <Plus size={13} /> Add project
+          </button>
+        </nav>
+      ) : null}
+
       <main className="workbench">
         <section className="left-panel" style={{ width: leftWidth }}>
           {workspace ? (
-            <Navigator
-              activeTab={activeTab}
-              key={`${workspace.id}:${mode}`}
-              mode={mode}
-              onOpen={openTab}
-              repository={repository}
-              revision={revision}
-              workspace={workspace}
-            />
+            workspaces.map((item) => {
+              const state = workspaceTabs[item.id] ?? EMPTY_WORKSPACE_TABS;
+              return (
+                <div className="project-navigator" hidden={item.id !== workspace.id} key={item.id}>
+                  <Navigator
+                    activeTab={state.tabs.find((tab) => tab.id === state.activeTabId) ?? null}
+                    mode={mode}
+                    onOpen={(tab) => openTab(item.id, tab)}
+                    repository={repositories[item.id] ?? null}
+                    revision={item.id === workspace.id ? revision : 0}
+                    workspace={item}
+                  />
+                </div>
+              );
+            })
           ) : (
             <div className="navigator no-workspace">
               <div className="navigator-empty">
                 <FolderOpen size={27} />
                 <p>No workspace open</p>
                 <span>Choose a local directory to begin.</span>
-                <button className="primary-button" onClick={() => void openWorkspace()} type="button">
+                <button className="primary-button" onClick={() => void selectWorkspace()} type="button">
                   Open directory
                 </button>
               </div>
@@ -327,8 +386,9 @@ export function App() {
         <div className="center-panel">
           <Suspense fallback={<div className="editor-loading">Loading code viewer…</div>}>
             <EditorPane
+              key={workspace?.id ?? "no-workspace"}
               activeTabId={activeTabId}
-              onActivate={setActiveTabId}
+              onActivate={activateTab}
               onClose={closeTab}
               onAiAction={requestAiAction}
               changedPaths={changedPaths}
@@ -340,22 +400,41 @@ export function App() {
           </Suspense>
         </div>
 
-        <ResizeHandle
-          label="Resize terminal"
-          onChange={(delta) =>
-            setRightWidth((current) => resizePane(current, delta, 300, 620, -1))
-          }
-        />
+        {terminalOpen ? (
+          <ResizeHandle
+            label="Resize terminal"
+            onChange={(delta) =>
+              setRightWidth((current) => resizePane(current, delta, 300, 620, -1))
+            }
+          />
+        ) : (
+          <button
+            aria-controls="ai-terminal-panel"
+            aria-expanded={false}
+            aria-label="Expand AI terminal"
+            className="terminal-collapsed"
+            onClick={() => setTerminalOpen(true)}
+            type="button"
+          >
+            <ChevronLeft size={14} />
+            <TerminalSquare size={15} />
+            <span>AI TERMINAL</span>
+            {terminalRunning ? <i aria-label="Terminal running" /> : null}
+          </button>
+        )}
 
         <section
-          className={`right-panel ${compactTerminalOpen ? "compact-open" : ""}`}
+          className={`right-panel ${terminalOpen ? "compact-open" : ""}`}
+          hidden={!terminalOpen}
+          id="ai-terminal-panel"
           style={{ width: rightWidth }}
         >
           <TerminalPane
             aiCodeRequest={aiCodeRequest}
             key={workspace?.id ?? "no-workspace"}
+            onCollapse={() => setTerminalOpen(false)}
             onRunningChange={setTerminalRunning}
-            onWorkspaceChange={setWorkspace}
+            onWorkspaceChange={updateWorkspace}
             theme={theme}
             workspace={workspace}
           />

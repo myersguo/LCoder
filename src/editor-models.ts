@@ -56,13 +56,14 @@ export function ensureDiffModels(
 export function disposeClosedModels(workspaceId: string, liveTabIds: string[]): void {
   const authority = workspaceAuthority(workspaceId);
   const live = new Set(liveTabIds.map(encodeURIComponent));
+  const attached = new Set(monaco.editor.getEditors().map((instance) => instance.getModel()));
   for (const model of monaco.editor.getModels()) {
     if (
       (model.uri.scheme === "lcoder" || model.uri.scheme === "lcoder-diff") &&
       model.uri.authority === authority
     ) {
       const id = model.uri.path.split("/").at(-1);
-      if (!id || !live.has(id)) model.dispose();
+      if ((!id || !live.has(id)) && !attached.has(model)) model.dispose();
     }
   }
 }

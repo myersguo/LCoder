@@ -110,24 +110,26 @@ export function Navigator({
   revision,
   workspace
 }: NavigatorProps) {
-  if (mode === "browse") {
-    return (
-      <DirectoryBrowser
-        activeTab={activeTab}
-        onOpen={onOpen}
-        revision={revision}
-        workspace={workspace}
-      />
-    );
-  }
   return (
-    <ReviewBrowser
-      activeTab={activeTab}
-      onOpen={onOpen}
-      repository={repository}
-      revision={revision}
-      workspace={workspace}
-    />
+    <>
+      <div className="navigator-mode" hidden={mode !== "browse"}>
+        <DirectoryBrowser
+          activeTab={activeTab}
+          onOpen={onOpen}
+          revision={revision}
+          workspace={workspace}
+        />
+      </div>
+      <div className="navigator-mode" hidden={mode !== "review"}>
+        <ReviewBrowser
+          activeTab={activeTab}
+          onOpen={onOpen}
+          repository={repository}
+          revision={revision}
+          workspace={workspace}
+        />
+      </div>
+    </>
   );
 }
 
@@ -148,7 +150,7 @@ function DirectoryBrowser({
   ]);
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set([""]));
   const [error, setError] = useState<string | null>(null);
-  const [treeHeight, setTreeHeight] = useState(() => Math.max(100, window.innerHeight - 120));
+  const [treeHeight, setTreeHeight] = useState(() => Math.max(100, window.innerHeight - 154));
   const [filter, setFilter] = useState("");
   const [searchMatches, setSearchMatches] = useState<FileSearchMatch[]>([]);
   const [searching, setSearching] = useState(false);
@@ -250,7 +252,7 @@ function DirectoryBrowser({
   }, [normalizedFilter, revision, workspace.id]);
 
   useEffect(() => {
-    const update = () => setTreeHeight(Math.max(100, window.innerHeight - 120));
+    const update = () => setTreeHeight(Math.max(100, window.innerHeight - 154));
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);
@@ -790,8 +792,8 @@ function ReviewBrowser({
             disableMultiSelection
             height={
               view === "history"
-                ? Math.max(120, windowHeight - historyHeight - 171)
-                : windowHeight - (view === "branches" ? 254 : 160)
+                ? Math.max(120, windowHeight - historyHeight - 205)
+                : windowHeight - (view === "branches" ? 288 : 194)
             }
             idAccessor="id"
             indent={15}
@@ -1071,7 +1073,7 @@ function appendUniqueCommits(
 }
 
 function maxHistoryHeight(height = window.innerHeight): number {
-  return Math.max(180, height - 340);
+  return Math.max(180, height - 374);
 }
 
 function PanelHeader({ eyebrow, title }: { eyebrow: string; title: string }) {

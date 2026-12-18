@@ -34,28 +34,50 @@ import type {
 
 const desktop = isTauri();
 const browserDemo = import.meta.env.VITE_LCODER_DEMO === "1";
+let demoWorkspaceChosen = false;
+let activeDemoWorkspace = demoWorkspace;
 
 export function isDesktop(): boolean {
   return desktop;
 }
 
 export async function chooseWorkspace(): Promise<WorkspaceSummary | null> {
-  if (browserDemo) return demoWorkspace;
+  if (browserDemo) {
+    activeDemoWorkspace = demoWorkspaceChosen
+      ? { ...demoWorkspace, id: "demo-tools", name: "sample-tools", path: "/demo/sample-tools" }
+      : demoWorkspace;
+    demoWorkspaceChosen = true;
+    return activeDemoWorkspace;
+  }
   if (!desktop) throw new Error("Opening local directories requires the LCoder desktop app.");
   return invoke("workspace_choose");
 }
 
 export async function restoreWorkspace(): Promise<WorkspaceSummary | null> {
-  if (browserDemo) return demoWorkspace;
+  if (browserDemo) {
+    demoWorkspaceChosen = true;
+    return activeDemoWorkspace;
+  }
   if (!desktop) return null;
   return invoke("workspace_recent");
+}
+
+export async function activateWorkspace(workspaceId: string): Promise<WorkspaceSummary> {
+  if (browserDemo) {
+    activeDemoWorkspace = workspaceId === demoWorkspace.id
+      ? demoWorkspace
+      : { ...demoWorkspace, id: workspaceId, name: "sample-tools", path: "/demo/sample-tools" };
+    return activeDemoWorkspace;
+  }
+  if (!desktop) throw new Error("Workspace switching requires the LCoder desktop app.");
+  return invoke("workspace_activate", { workspaceId });
 }
 
 export async function setWorkspaceTrusted(
   workspaceId: string,
   trusted: boolean
 ): Promise<WorkspaceSummary> {
-  if (browserDemo) return { ...demoWorkspace, trusted };
+  if (browserDemo) return { ...activeDemoWorkspace, id: workspaceId, trusted };
   if (!desktop) throw new Error("Workspace trust requires the LCoder desktop app.");
   return invoke("workspace_set_trusted", { workspaceId, trusted });
 }

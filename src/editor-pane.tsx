@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Editor, {
   DiffEditor,
   type DiffOnMount,
@@ -18,6 +18,7 @@ import {
 
 import "./monaco-environment";
 import { readBranchFile, readCommitFile, readFile, readWorkingFile } from "./api";
+import { countDiffLines, type DiffStatistics } from "./diff-statistics";
 import {
   diffModelUri,
   disposeClosedModels,
@@ -78,6 +79,7 @@ export function EditorPane({
   const tab = tabs.find((item) => item.id === activeTabId) ?? null;
   const [file, setFile] = useState<FileView | null>(null);
   const [comparison, setComparison] = useState<FileComparison | null>(null);
+  const [diffStatistics, setDiffStatistics] = useState<DiffStatistics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sideBySide, setSideBySide] = useState(
@@ -95,7 +97,6 @@ export function EditorPane({
   } | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const selectionSubscriptions = useRef<{ dispose: () => void }[]>([]);
-  const previousWorkspaceId = useRef<string | null>(null);
   const language = useMemo(() => languageForPath(tab?.path ?? ""), [tab?.path]);
 
   const disposeSelectionSubscriptions = useCallback(() => {
@@ -195,6 +196,15 @@ export function EditorPane({
       disposeSelectionSubscriptions();
       registerSelectionActions(diffEditor.getOriginalEditor(), monaco, "original");
       registerSelectionActions(diffEditor.getModifiedEditor(), monaco, "modified");
+      const updateStatistics = () => {
+        const models = diffEditor.getModel();
+        setDiffStatistics(models ? countDiffLines(diffEditor.getLineChanges(), {
+          original: models.original.getValue(),
+          modified: models.modified.getValue()
+        }) : null);
+      };
+      selectionSubscriptions.current.push(diffEditor.onDidUpdateDiff(updateStatistics));
+      updateStatistics();
     },
     [disposeSelectionSubscriptions, registerSelectionActions]
   );
@@ -205,11 +215,11 @@ export function EditorPane({
     setContextMenu(null);
   }, [tab?.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       disposeSelectionSubscriptions();
     };
-  }, [disposeSelectionSubscriptions]);
+  }, [disposeSelectionSubscriptions, tab?.id]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -239,6 +249,7 @@ export function EditorPane({
   useEffect(() => {
     setFile(null);
     setComparison(null);
+    setDiffStatistics(null);
     setError(null);
     if (!workspace || !tab) return;
     let cancelled = false;
@@ -273,11 +284,6 @@ export function EditorPane({
 
   useEffect(() => {
     const workspaceId = workspace?.id ?? null;
-    const previous = previousWorkspaceId.current;
-    if (previous && previous !== workspaceId) {
-      disposeClosedModels(previous, []);
-    }
-    previousWorkspaceId.current = workspaceId;
     if (!workspaceId) return;
     const timer = window.setTimeout(
       () => disposeClosedModels(workspaceId, tabs.map((item) => item.id)),
@@ -286,14 +292,14 @@ export function EditorPane({
     return () => window.clearTimeout(timer);
   }, [tabs, workspace?.id]);
 
-  useEffect(
-    () => () => {
-      if (previousWorkspaceId.current) {
-        disposeClosedModels(previousWorkspaceId.current, []);
-      }
-    },
-    []
-  );
+  useEffect(() => {
+    const workspaceId = workspace?.id;
+    return () => {
+      // React cleans up the parent before the child DiffEditor. Let the child
+      // detach its models before disposal (including StrictMode remounts).
+      if (workspaceId) window.setTimeout(() => disposeClosedModels(workspaceId, []), 0);
+    };
+  }, [workspace?.id]);
 
   useEffect(() => {
     if (!workspace || !tab) return;
@@ -334,6 +340,7 @@ export function EditorPane({
           <div
             className={`document-tab ${item.id === activeTabId ? "active" : ""}`}
             key={item.id}
+            title={item.path}
           >
             <button
               aria-selected={item.id === activeTabId}
@@ -368,6 +375,16 @@ export function EditorPane({
           {comparison ? (
             <span className={`change-pill status-${comparison.status}`}>
               {statusLabel(comparison.status)}
+            </span>
+          ) : null}
+          {comparison?.kind === "text" && diffStatistics ? (
+            <span
+              aria-label={`${diffStatistics.added} lines added, ${diffStatistics.deleted} lines deleted`}
+              className="diff-statistics"
+              title="Changed lines in the displayed comparison"
+            >
+              <span className="diff-added">+{diffStatistics.added}</span>
+              <span className="diff-deleted">-{diffStatistics.deleted}</span>
             </span>
           ) : null}
           {comparison ? (
@@ -428,7 +445,11 @@ export function EditorPane({
             options={{
               ...editorOptions,
               enableSplitViewResizing: true,
+              ignoreTrimWhitespace: false,
+              maxComputationTime: 0,
               originalEditable: false,
+              renderGutterMenu: false,
+              renderMarginRevertIcon: false,
               renderSideBySide: sideBySide
             }}
             onMount={mountDiffEditor}

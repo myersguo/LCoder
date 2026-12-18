@@ -29,12 +29,22 @@ paths, executable discovery, process arguments, Git invocation, and PTY lifecycl
 - If a selected directory is nested inside a repository, Git results remain scoped to that
   directory.
 - Monaco file and diff models are read-only and are disposed when their tabs or workspace close.
+- Registered projects retain separate opaque IDs and trust decisions. Switching
+  uses an ID-only Rust command, never a renderer-supplied absolute path.
+  File tabs and navigator state are retained per project in memory; inactive
+  Monaco models are disposed and reconstructed on return. Only the active
+  project is polled for file changes.
+- Diff line counts use Monaco's computed line hunks, including whitespace-only
+  changes, and update alongside the displayed working-tree, commit, or branch diff.
 
 ## Terminal
 
 LCoder exposes fixed Shell, Codex, Claude Code, and TraeX profiles rather than renderer-controlled
 commands. Terminal processes run in a real PTY with bounded input and output flow control.
 Workspace trust is required before a process can start, and trust revocation stops owned sessions.
+Collapsing the terminal keeps its xterm instance and PTY mounted. Selecting another
+project stops the owned session only after successful selection; cancelling the
+native picker does not stop it.
 
 AI profiles are temporary by default. Claude Code uses its interactive
 no-transcript environment mode. Codex and TraeX keep rollout/session/SQLite

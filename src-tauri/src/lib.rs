@@ -22,8 +22,6 @@ async fn workspace_choose(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<WorkspaceSummary>, String> {
-    let terminals = state.terminals.clone();
-    terminals.stop_all();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     app.dialog().file().pick_folder(move |path| {
         let _ = sender.send(path);
@@ -37,10 +35,31 @@ async fn workspace_choose(
     };
     let path = path.into_path().map_err(|error| error.to_string())?;
     let workspaces = Arc::clone(&state.workspaces);
-    tauri::async_runtime::spawn_blocking(move || workspaces.register(path))
-        .await
-        .map_err(|error| error.to_string())
-        .and_then(|result| result.map(Some))
+    let terminals = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = workspaces.register(path)?;
+        terminals.stop_all();
+        Ok(summary)
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result.map(Some))
+}
+
+#[tauri::command]
+async fn workspace_activate(
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<WorkspaceSummary, String> {
+    let workspaces = Arc::clone(&state.workspaces);
+    let terminals = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = workspaces.activate(&workspace_id)?;
+        terminals.stop_all();
+        Ok(summary)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -357,6 +376,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace_choose,
+            workspace_activate,
             workspace_recent,
             workspace_directory,
             workspace_file,
